@@ -296,6 +296,24 @@ priv fn assert_range_ops_match_ref(base: bitmap.Roaring, lo: u64, hi: u64) {
     assert base.to_vec() == orig
 }
 
+test "Roaring bulk insertion preserves input and merges overlapping container keys" {
+    for n in [1023u64, 1024u64, 4096u64] {
+        let xs: Vec<u32> = [((n - i) % 257).to_u32() << 16u32 for i in 0..n]
+        xs[0] = std.u32.MAX
+        xs[1] = 0u32
+        let original = xs.clone()
+        let expected = bitmap.Roaring.new()
+        for x in xs { let _ = expected.insert(x) }
+        let built = bitmap.Roaring.from_slice(xs.view_of())
+        assert built.to_vec() == expected.to_vec()
+        let existing = bitmap.Roaring.from_range(65535, 65540)?
+        existing.insert_many(xs.view_of())
+        for x in 65535u32..65540u32 { let _ = expected.insert(x) }
+        assert existing.to_vec() == expected.to_vec()
+        assert xs == original
+    }
+}
+
 test "Roaring array-bitset promotion, demotion, u32 boundaries, and run_optimize" {
     let r: bitmap.Roaring = bitmap.Roaring.new()
     assert r.is_empty() && r.len() == 0u64 && r.min() is .None && r.max() is .None

@@ -465,13 +465,26 @@ pub fn Roaring.insert(mut r: Roaring, x: u32) -> bool {
     true
 }
 
-/// Inserts every value in `xs` into `r`, caching the most recently accessed container index to
-/// skip repeated high-key binary searches on clustered inputs.
+/// Inserts every value in `xs` into `r`. Large batches with out-of-order container
+/// keys are sorted on a private copy to avoid repeatedly shifting whole containers.
 @overflow(wrap)
 pub fn Roaring.insert_many(mut r: Roaring, xs: [u32]) {
     let n: u64 = xs.len
     if n == 0u64 {
         return
+    }
+    // Keep the cached insertion path for small batches and already grouped keys.
+    if n >= 1024 {
+        for i in 1..n {
+            if (xs[i] >> 16u32) < (xs[i - 1] >> 16u32) {
+                let sorted = xs.to_vec()
+                let items = sorted.slice_mut(0, n)
+                items.sort_u32()
+                let batch = Roaring.from_sorted(items)
+                if r.is_empty() { r = move batch } else { r.union_with(batch) }
+                return
+            }
+        }
     }
     let cached_valid: bool = false
     let cached_hi: u16 = 0u16
