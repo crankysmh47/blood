@@ -1218,6 +1218,50 @@ test "byte-buffer writes match a plain byte oracle across random chunks and roll
     assert v == r
 }
 
+@budget(max_heap_allocs: 0)
+priv fn sort_reusing_rows(mut rows: Vec<Row>, mut scratch: std.SortScratch) {
+    rows.sort_by_with_scratch(mut scratch) { a, b => a.key.cmp(b.key) }
+}
+
+test "Vec.sort_by_with_scratch grows only for larger unsorted inputs and keeps ties stable" {
+    let scratch = std.SortScratch.new()
+    for mode in [1u64, 2u64, 4u64] {
+        let rows = build_rows(mode, 1024, 7)
+        sort_reusing_rows(mut rows, mut scratch)
+        check_row_stable(rows, 1024)
+    }
+    for n in [0u64, 1u64, 256u64, 257u64, 513u64, 300u64] {
+        if n == 257 || n == 513 {
+            let first = build_rows(5, n, 0)
+            first.sort_by_with_scratch(mut scratch) { a, b => a.key.cmp(b.key) }
+            check_row_stable(first, n)
+        }
+        for mode in [0u64, 3u64, 5u64] {
+            let rows = build_rows(mode, n, 97)
+            sort_reusing_rows(mut rows, mut scratch)
+            check_row_stable(rows, n)
+        }
+    }
+}
+
+test "Vec.sort_by_with_scratch leaves input intact on comparator failure and can retry" {
+    let scratch = std.SortScratch.new()
+    let xs = [(i * 37) % 113 for i in 0..300u64]
+    let original = xs.clone()
+    let failed = try {
+        xs.sort_by_with_scratch(mut scratch) { a, b =>
+            if a == 77 || b == 77 { trip()? }
+            a.cmp(b)
+        }?
+        false
+    } catch { Boom {} => true }
+    assert failed
+    assert xs == original
+    xs.sort_by_with_scratch(mut scratch) { a, b => a.cmp(b) }
+    original.sort()
+    assert xs == original
+}
+
 test "Vec.sort and sort_by stay stable across size classes, thresholds, and alloc tiers" {
     let _native_route = std.text.with_capacity(8)
     for n in SORT_REF_LENS {
