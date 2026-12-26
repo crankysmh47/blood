@@ -316,7 +316,7 @@ pub fn std.f32.acos(x: f32) -> f32 {
     std.f64.acos(x.to_f64()).to_f32()
 }
 
-/// `hypot(x, y)` at `f32` width: exact `f64` sum of squares, rounded once (0.5 `f32` ulp, no overflow/underflow).
+/// `hypot(x, y)` rounded to the nearest `f32`, with ties to even.
 @inline
 pub fn std.f32.hypot(x: f32, y: f32) -> f32 {
     if x.is_infinite() || y.is_infinite() {
@@ -326,7 +326,18 @@ pub fn std.f32.hypot(x: f32, y: f32) -> f32 {
     } else {
         let dx: f64 = x.to_f64()
         let dy: f64 = y.to_f64();
-        (dx * dx + dy * dy).sqrt().to_f32()
+        let xx = dx * dx
+        let yy = dy * dy
+        let h = (xx + yy).sqrt()
+        if (h.to_bits() & 0x1fff_ffffu64) != 0x1000_0000u64 { return h.to_f32() }
+        // At an f32 midpoint, rounding the sum or root may have erased the deciding bit.
+        // Each square is exact (at most 25 input bits). Subtract the larger square
+        // first so the difference is exact too, then nudge off the midpoint on a non-tie.
+        let (hi, lo) = if xx >= yy { (xx, yy) } else { (yy, xx) }
+        let remainder = h * h - hi
+        if lo > remainder { std.f64.from_bits(h.to_bits() + 1u64).to_f32() }
+        else if lo < remainder { std.f64.from_bits(h.to_bits() - 1u64).to_f32() }
+        else { h.to_f32() }
     }
 }
 
