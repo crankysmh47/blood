@@ -163,7 +163,9 @@ priv fn bitset_set_sorted_run(mut bv: [u8], xs: [u32], init_card: u32) -> Option
 priv fn container_from_sorted_run(xs: [u32]) -> Option<Container> {
     let span = xs.len()
     if span <= ARRAY_MAX_LEN {
-        let vals = Vec.with_capacity<u16>(span)
+        if xs[span - 1] < xs[0] { return .None }
+        let width = (xs[span - 1] - xs[0]).to_u64() + 1
+        let vals = Vec.with_capacity<u16>(if width < span { width } else { span })
         let prev = (xs[0] & 0xffff).to_u16()
         vals.push(prev)
         for k in 1..span {
@@ -592,7 +594,8 @@ priv fn container_insert_sorted_run(move c: Container, raw_run: [u32]) -> Contai
                     return .Array { values: move values }
                 }
                 if span <= ARRAY_MAX_LEN - len {
-                    values.reserve(span)
+                    let width = (run[span - 1] - run[0]).to_u64() + 1
+                    values.reserve(if width < span { width } else { span })
                     for x in run {
                         let lo = (x & 0xffff).to_u16()
                         if lo != prev {
