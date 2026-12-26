@@ -1474,6 +1474,16 @@ test "f64 and f32 hypot avoid overflow and subnormal underflow and rank infinity
     for (a, b) in [(1.0f64, std.f64.NAN), (std.f64.NAN, 1.0), (std.f64.NAN, std.f64.NAN)] { assert a.hypot(b).is_nan() }
 
     assert (3.0f32).hypot(4.0) == 5.0
+    // x² + y² = (x + 0.5)² + 2^-24, just above a midpoint that rounds down in f32.
+    let x = 12845054.0f32
+    let y = 3583.999755859375f32
+    assert x.hypot(y) == 12845055.0
+    assert (-y).hypot(x) == 12845055.0
+    // Just below a midpoint whose even neighbor is above it.
+    assert (8389217.0f32).hypot(2896.41455078125) == 8389217.0
+    // Scaled 3-4-5 triples land exactly halfway, with opposite even neighbors.
+    assert (10066335.0f32).hypot(13421780.0) == 16777224.0
+    assert (10066341.0f32).hypot(13421788.0) == 16777236.0
     assert (-0.0f32).hypot(-0.0).to_bits() == 0
     let h32_big = (1.0e38f32).hypot(1.0e38)
     assert h32_big.is_finite()
