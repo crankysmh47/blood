@@ -74,7 +74,7 @@ priv fn int_lit_float_mismatch(
 
 /// A float literal narrows to `f16`/`f32`/`f64` with IEEE-754 rounding: underflow to a
 /// subnormal or to zero stays a value, so only a narrowing that stops being finite is out of range.
-priv fn literal_is_refined(env: Env, s: State, t: blood.TyId, at: blood.Site) -> bool fails { blood.Unsupported } {
+priv fn scalar_is_refined(env: Env, s: State, t: blood.TyId, at: blood.Site) -> bool fails { blood.Unsupported } {
     if blood.Ordinal.index(t) >= s.b.g.types.nodes.len() { return false }
     let blood.TyNode.Named { slot, .. } = s.b.g.types.nodes[blood.Ordinal.index(t)] else { return false }
     nominal_sig_view(env, slot, at)?.node is blood.SigNode.Refined
@@ -116,7 +116,7 @@ pub fn literal(env: Env, mut s: State, v: std.meta.Literal, hint: Option<blood.T
                     fail int_lit_float_mismatch(mut s, t, bits, high, low, at)?
                 }
                 blood.TyNode.Named { .. } => {
-                    if literal_is_refined(env, s, t, at)? { fail missing(at, blood.Construct.Refinement) }
+                    if scalar_is_refined(env, s, t, at)? { fail missing(at, blood.Construct.Refinement) }
                     fail literal_mismatch(mut s, t, blood.TyNode.Int { signed: false, bits: 64 }, at)?
                 }
                 _ => fail literal_mismatch(mut s, t, blood.TyNode.Int { signed: false, bits: 64 }, at)?
@@ -135,7 +135,7 @@ pub fn literal(env: Env, mut s: State, v: std.meta.Literal, hint: Option<blood.T
                     blood.TyNode.Float { bits: width }
                 }
                 blood.TyNode.Named { .. } => {
-                    if literal_is_refined(env, s, t, at)? { fail missing(at, blood.Construct.Refinement) }
+                    if scalar_is_refined(env, s, t, at)? { fail missing(at, blood.Construct.Refinement) }
                     fail literal_mismatch(mut s, t, blood.TyNode.Float { bits: 64 }, at)?
                 }
                 _ => fail literal_mismatch(mut s, t, blood.TyNode.Float { bits: 64 }, at)?
@@ -150,7 +150,7 @@ pub fn literal(env: Env, mut s: State, v: std.meta.Literal, hint: Option<blood.T
                     blood.TyNode.Int { signed, bits }
                 }
                 blood.TyNode.Named { .. } => {
-                    if literal_is_refined(env, s, t, at)? { fail missing(at, blood.Construct.Refinement) }
+                    if scalar_is_refined(env, s, t, at)? { fail missing(at, blood.Construct.Refinement) }
                     fail literal_mismatch(mut s, t, blood.TyNode.Int { signed: false, bits: 32 }, at)?
                 }
                 _ => fail literal_mismatch(mut s, t, blood.TyNode.Int { signed: false, bits: 32 }, at)?
@@ -574,7 +574,12 @@ pub fn scalar_binary(env: Env, mut s: State, r: Request, op: std.meta.BinOp, lhs
     let first = scalar_expr_in_ctx_mode(env, mut s, r, one, hint, one_mode, first_peer, op_ctx)?
     let first_ty = node_ty(mut s, first)?
     let first_open = ty_open(mut s, first_ty)
-    if !first_open { first = refine_operand(env, mut s, first, one)?; first_ty = node_ty(mut s, first)? }
+    if !first_open {
+        // Hint literals with the base scalar, but retain the nominal operand for comparison dispatch.
+        first = view_operand(mut s, first, one)
+        let read_ty = node_ty(mut s, first)?
+        first_ty = refine_unwrap(env, mut s, read_ty, site(one))?
+    }
     // A diverging operand (`Never`) yields no value type, so fall back to `hint` or an open slot.
     let first_has_hint = !first_open && !ty_is_never(s.b.g.types, first_ty)
     let lane_a: Option<blood.TyId> = if first_has_hint && !(f is OpFamily.Logical) {
@@ -613,9 +618,7 @@ pub fn scalar_binary(env: Env, mut s: State, r: Request, op: std.meta.BinOp, lhs
         .None => scalar_expr_in_ctx_mode(env, mut s, r, two, two_hint, two_mode, second_peer, op_ctx)?
     }
     v_settle_args(env, mut s, [a1, v_carg_at(m2, second, blood.Binder.View)])?
-    if !node_open(mut s, second)? { second = refine_operand(env, mut s, second, two)? }
-    let (one_side, two_side): (u32, u32) = if flip { (second, first) } else { (first, second) }
-    let (left, right) = widen_unsigned_pair(env, mut s, op, one_side, two_side, r.expr)?
+    let (left, right): (u32, u32) = if flip { (second, first) } else { (first, second) }
     match scalar_closed_binary(env, mut s, op, left, right, r.expr, wiring_of(r, ImplNeed.All))? {
         ClosedOp.Done { node } => node
         ClosedOp.Open { cty } => {
@@ -632,8 +635,26 @@ pub fn scalar_binary(env: Env, mut s: State, r: Request, op: std.meta.BinOp, lhs
 @derive(Copy)
 pub enum ClosedOp { Done { node: u32 }, Open { cty: blood.TyId } }
 
+/// Only a matching pair of refinements with an implementation of this operator's
+/// trait overrides the usual scalar comparison. Mixed operands still read through.
+priv fn refined_comparison(env: Env, mut s: State, f: OpFamily, a: u32, b: u32, at: blood.Site) -> bool fails { blood.Unsupported } {
+    let .Some(t) = closed_ty(s, a) else { return false }
+    if !scalar_is_refined(env, s, t, at)? { return false }
+    let .Some(other) = closed_ty(s, b) else { return false }
+    if !ty_same(env, s.b.g.types, t, other, .Exact, at)? { return false }
+    let trait_origin = if f is .Equality { blood.STD_EQ_ORIGIN } else { ORD_ORIGIN }
+    let id = try { std_trait_slot(env, mut s, trait_origin, at)? } catch {
+        blood.Unsupported { site, feature } => {
+            if feature is .TraitCall { return false }
+            fail blood.Unsupported { site, feature }
+        }
+    }
+    select_impl(env, mut s, blood.SlotPath { slots: [id] }, t, [], at)? is .Some
+}
+
 /// A binary operator's rule once its operands are written, eager or at the fixpoint: views and
-/// refinements read through, SIMD lane-wise, distinct same-element slice-like containers coerce to
+/// refinements without custom comparisons read through, SIMD operates lane-wise, and
+/// distinct same-element slice-like containers coerce to
 /// `[T]` for `==`/`!=`, else the operands' join types it (`Never` takes the other side), then the
 /// scalar op or its std.Eq/std.Ord call. `Open`: an operand is open, so defer.
 pub fn scalar_closed_binary(env: Env, mut s: State, op: std.meta.BinOp, lhs: u32, rhs: u32, origin: std.meta.Expr, reach: Wiring) -> ClosedOp fails { blood.Rejected, blood.Unsupported } {
@@ -641,8 +662,12 @@ pub fn scalar_closed_binary(env: Env, mut s: State, op: std.meta.BinOp, lhs: u32
     let f = scalar_family(op)
     let left_at = if lhs.to_u64() < s.vals.len() { v_origin(s, lhs) } else { origin }
     let right_at = if rhs.to_u64() < s.vals.len() { v_origin(s, rhs) } else { origin }
-    let left = refine_operand(env, mut s, lhs, left_at)?
-    let right = refine_operand(env, mut s, rhs, right_at)?
+    let a = view_operand(mut s, lhs, left_at)
+    let b = view_operand(mut s, rhs, right_at)
+    let custom = (f is .Equality | .Order) && refined_comparison(env, mut s, f, a, b, at)?
+    let l = if custom { a } else { refine_operand(env, mut s, a, left_at)? }
+    let r = if custom { b } else { refine_operand(env, mut s, b, right_at)? }
+    let (left, right) = widen_unsigned_pair(env, mut s, op, l, r, origin)?
     let (lt, rt) = (node_ty(mut s, left)?, node_ty(mut s, right)?)
     if !ty_open(mut s, lt) && !ty_open(mut s, rt) {
         if scalar_lane(s.b.g.types, lt, at)? is Option.Some || scalar_lane(s.b.g.types, rt, at)? is Option.Some {

@@ -2478,3 +2478,38 @@ fn entry() -> u64 {
 """
     assert ix_e2e_status(e2e) == "ok 21"
 }
+
+test "refined comparisons use the matching trait and keep scalar fallbacks" {
+    let traits = """
+        namespace std
+        trait Eq { fn eq(a: Self, b: Self) -> bool }
+        enum Ordering { Less, Equal, Greater }
+        trait Ord { fn cmp(a: Self, b: Self) -> Ordering; fn unordered(a: Self) -> bool }
+    """
+    let source = """
+        namespace probe
+        type Key = u64 where self < 100
+        type Plain = u64 where self < 100
+        impl std.Eq for Key {
+            fn eq(a: Self, b: Self) -> bool { a % 10 == b % 10 }
+        }
+        impl std.Ord for Key {
+            fn unordered(a: Self) -> bool { false }
+            fn cmp(a: Self, b: Self) -> std.Ordering {
+                if a % 10 < b % 10 { .Less } else if a % 10 > b % 10 { .Greater } else { .Equal }
+            }
+        }
+        fn entry() -> u64 {
+            let a: Key = 11
+            let b: Key = 21
+            let c: Key = 2
+            let x: Plain = 11
+            let y: Plain = 21
+            if !(a == b) || a != b { return 1 }
+            if !(a < c && c > a && b <= a && a >= b) { return 2 }
+            if !(x != y && x < y && a < 12u64 && a + 1 == 12) { return 3 }
+            0
+        }
+    """
+    assert check_k2_run([("traits.blood", traits)], source, "probe.entry", 200000)? == 0
+}

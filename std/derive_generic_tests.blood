@@ -22,6 +22,29 @@ pub enum GenList<T> { Nil, Cons { head: T, tail: GenList<T> } }
 @derive(std.Eq, Copy)
 pub struct Tagged<P, T> { value: T }
 
+priv type LastDigit = u64 where self < 100
+
+impl std.Eq for LastDigit {
+    fn eq(a: Self, b: Self) -> bool { a % 10 == b % 10 }
+}
+
+impl std.Ord for LastDigit {
+    fn cmp(a: Self, b: Self) -> Ordering { (a % 10).cmp(b % 10) }
+    fn unordered(a: Self) -> bool { a % 10 == 9 }
+}
+
+@derive(std.Eq, std.Ord, Copy)
+priv struct DigitBox { priv key: LastDigit }
+
+test "derived Eq and Ord respect refined field comparisons and unordered values" {
+    let a = DigitBox { key: 11 }
+    let b = DigitBox { key: 21 }
+    let c = DigitBox { key: 2 }
+    assert a == b
+    assert a < c
+    assert std.Ord.unordered(DigitBox { key: 99 })
+}
+
 priv fn shown<T: std.Show>(x: T) -> str {
     let s: str = ""
     std.Show.show(x, mut s)
