@@ -533,8 +533,9 @@ pub fn std.Vec.index_of<T: std.Eq + ?Discard>(v: std.Vec<T>, x: T) -> u64 fails 
     fail std.NotFound {}
 }
 
-/// Sorts `v` in place by `std.Ord.cmp`, keeping equal items in order, with zero element copies:
-/// delegates to [[std.slice.sort]] (zero-alloc stack `u8` index planes up to 256 items, else `buf<u32>`).
+/// Sorts `v` in place by `std.Ord.cmp`, keeping equal items in order, with zero element copies.
+/// Above 256 items, unsorted inputs other than strictly descending runs allocate temporary indices.
+/// Use [[std.Vec.sort_by_with_scratch]] to reuse storage or [[std.Vec.sort_unstable]] if ties may reorder.
 pub fn std.Vec.sort<T: std.Ord>(mut v: std.Vec<T>) {
     let n: u64 = v.len();
     if n < 2 { return };
@@ -767,8 +768,9 @@ pub fn std.Vec.binary_search<T: std.Ord + ?Discard>(v: std.Vec<T>, x: T) -> u64 
     if std.Ord.cmp(s[lo], x) is std.Ordering.Equal { lo } else { fail std.NotFound {} }
 }
 
-/// Sorts `v` in place by `cmp`, keeping equal items in order, with zero element copies:
-/// delegates to `std.slice.sort_by` (stack `u8` index planes up to 256 items, else `buf<u32>`).
+/// Sorts `v` in place by `cmp`, keeping equal items in order, with zero element copies.
+/// Above 256 items, unsorted inputs other than strictly descending runs allocate temporary indices.
+/// Use [[std.Vec.sort_by_with_scratch]] to reuse storage or [[std.Vec.sort_unstable_by]] if ties may reorder.
 pub fn std.Vec.sort_by<T>(mut v: std.Vec<T>, cmp: |T, T| -> std.Ordering fails E) fails E {
     let n: u64 = v.len();
     if n < 2 { return };
@@ -782,6 +784,13 @@ pub fn std.Vec.sort_by<T>(mut v: std.Vec<T>, cmp: |T, T| -> std.Ordering fails E
 pub fn std.Vec.sort_unstable<T: std.Ord>(mut v: std.Vec<T>) {
     let s: [T] = std.buf.slice_mut<T>(mut v.items, 0, v.len());
     s.sort_unstable()
+}
+
+/// Stable [[std.Vec.sort_by]] with caller-owned storage. Create [[std.SortScratch.new]]
+/// once and reuse it across calls. Only larger index buffers require a new allocation.
+pub fn std.Vec.sort_by_with_scratch<T>(mut v: std.Vec<T>, mut scratch: SortScratch, cmp: |T, T| -> std.Ordering fails E) fails E {
+    let s: [T] = std.buf.slice_mut<T>(mut v.items, 0, v.len())
+    s.sort_by_with_scratch(mut scratch, cmp)?
 }
 
 /// Sorts `v` in place by `cmp` without keeping equal items in order, allocating nothing and
