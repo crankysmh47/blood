@@ -452,10 +452,17 @@ test "Roaring.from_slice and insert_many match element-wise insert and preserve 
     all_eq_tail.insert_many(Vec.filled<u32>(4095, 1).view_of())
     assert_roaring_invariants(all_eq_tail)
     assert all_eq_tail.to_vec() == [0, 1]
+    let xs = Vec.filled<u32>(4096, 2)
+    xs[0] = 1
+    let narrow = Roaring.from_slice(xs.view_of())
+    assert narrow.to_vec() == [1, 2]
+    let narrow_tail = Roaring.from_sorted([0])
+    narrow_tail.insert_many(xs.view_of()[0..4095])
+    assert narrow_tail.to_vec() == [0, 1, 2]
     if std.perf.steps() == 0 {
         assert reserved.keys.cap() >= 64
         assert reserved.containers.cap() >= 64
-        for r in [all_eq, all_eq_tail] {
+        for r in [all_eq, all_eq_tail, narrow, narrow_tail] {
             match r.containers[0] {
                 .Array { values } => assert values.cap() <= 16,
                 .Bitset | .Run => assert false,
